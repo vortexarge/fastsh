@@ -9,6 +9,8 @@
 
   It never downloads a prebuilt fastsh binary, never pulls repository updates and
   never rebuilds an exe that already exists.
+  When several installs start at once on one machine, one builds and the others
+  wait for it and reuse its exe.
 
 .EXAMPLE
   powershell -NoProfile -ExecutionPolicy Bypass -File C:/vortex/fastsh/install.ps1 -Project "D:/work/game" -Agent claude-code
@@ -34,6 +36,35 @@ function Say([string]$Message) {
 function Stop-Install([string]$Message) {
     Write-Host "[fastsh] ERROR: $Message"
     exit 1
+}
+
+function Enter-BuildLock {
+    # Several agents may start the first install on this machine at the same moment.
+    # Only one of them may build; the others wait here and then reuse its exe.
+    $lockPath = Join-Path $root '.install.lock'
+    $deadline = (Get-Date).AddMinutes(45)
+    $announced = $false
+    while ($true) {
+        try {
+            return [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        } catch {
+            $inner = $_.Exception
+            while ($inner.InnerException) { $inner = $inner.InnerException }
+            $code = $inner.HResult -band 0xFFFF
+            # 32 = sharing violation, 33 = lock violation: another install holds the lock.
+            if (($inner -isnot [IO.IOException]) -or ($code -ne 32 -and $code -ne 33)) {
+                Stop-Install "Cannot take the build lock $lockPath ($($inner.Message))"
+            }
+            if ((Get-Date) -gt $deadline) {
+                Stop-Install 'Another install has been building fastsh for more than 45 minutes. Check that install, then run this script again.'
+            }
+            if (-not $announced) {
+                Say 'Another install is building fastsh on this machine. Waiting for it to finish ...'
+                $announced = $true
+            }
+            Start-Sleep -Seconds 2
+        }
+    }
 }
 
 function Import-RustEnvironment {
@@ -118,7 +149,10 @@ function Build-Fastsh {
     $built = Join-Path $root 'target\release\fastsh.exe'
     if (-not (Test-Path -LiteralPath $built)) { Stop-Install "The build finished but $built is missing." }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $exe) | Out-Null
-    Copy-Item -LiteralPath $built -Destination $exe -Force
+    # Copy under a temporary name, then rename: a parallel install never sees a half-written exe.
+    $staged = "$exe.new"
+    Copy-Item -LiteralPath $built -Destination $staged -Force
+    Move-Item -LiteralPath $staged -Destination $exe -Force
     # The build cache is large and not needed again: an existing exe is never rebuilt.
     Remove-Item -Recurse -Force -LiteralPath (Join-Path $root 'target') -ErrorAction SilentlyContinue
     Say "Built $exe"
@@ -132,7 +166,17 @@ $Project = (Resolve-Path -LiteralPath $Project).ProviderPath
 if (Test-Path -LiteralPath $exe) {
     Say "Using the existing build: $exe"
 } else {
-    Build-Fastsh
+    $lock = Enter-BuildLock
+    try {
+        if (Test-Path -LiteralPath $exe) {
+            Say "Using the build another install just finished: $exe"
+        } else {
+            Build-Fastsh
+        }
+    } finally {
+        $lock.Dispose()
+        Remove-Item -LiteralPath (Join-Path $root '.install.lock') -Force -ErrorAction SilentlyContinue
+    }
 }
 
 $arguments = @('install', '--project', $Project)

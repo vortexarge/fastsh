@@ -12,7 +12,7 @@ Yapay zekâ ajanlarının Windows'ta komut çalıştırmasını, dosya aramasın
 
 Bu bölüm ajana yazılmıştır. Kullanıcı bu depoyu gösterip "bunu bu projeye kur" dediğinde aşağıdaki iki adımı sen çalıştır; kullanıcının elle yapacağı bir şey yoktur.
 
-1. `C:\vortex\fastsh` klasörü yoksa depoyu oraya indir. Klasör varsa bu adımı atla; `git pull` çalıştırma.
+1. `C:\vortex\fastsh` klasörü yoksa depoyu oraya indir. Klasör varsa bu adımı atla; `git pull` çalıştırma. Klasör var ama içinde `install.ps1` yoksa başka bir oturum depoyu o anda indiriyordur; birkaç saniye bekleyip 2. adıma geç.
 
    ```
    git clone https://github.com/vortexarge/fastsh C:/vortex/fastsh
@@ -35,7 +35,7 @@ Bu bölüm ajana yazılmıştır. Kullanıcı bu depoyu gösterip "bunu bu proje
 
 Betik şunları yapar:
 
-- Exe daha önce derlenmediyse kaynak koddan derler ve `C:\vortex\fastsh\bin\fastsh.exe` olarak bırakır. İlk derleme birkaç dakika sürer; aynı bilgisayardaki sonraki kurulumlar derleme yapmaz.
+- Exe daha önce derlenmediyse kaynak koddan derler ve `C:\vortex\fastsh\bin\fastsh.exe` olarak bırakır. İlk derleme birkaç dakika sürer; aynı bilgisayardaki sonraki kurulumlar derleme yapmaz. Başka bir kurulum o anda derleme yapıyorsa bitmesini bekler ve onun exe'sini kullanır.
 - Rust derleyicisi yoksa resmî kurucusuyla (rustup) kurar. Derleme için Visual Studio C++ Build Tools gerekir; yoksa `winget` ile kurmayı dener, bu adım yönetici onayı isteyebilir.
 - Exe'yi projeye MCP sunucusu olarak kaydeder ve ajana fastsh kullanmasını söyleyen kural dosyasını yazar. Var olan ayar dosyalarına yalnız kendi kaydını ekler.
 

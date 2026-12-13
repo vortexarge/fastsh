@@ -4,6 +4,7 @@
 
 # Exe built on this machine by install.ps1
 /bin/
+/.install.lock
 
 # Binaries, symbols, and backups
 *.exe
