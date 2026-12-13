@@ -13,7 +13,7 @@
   wait for it and reuse its exe.
 
 .EXAMPLE
-  powershell -NoProfile -ExecutionPolicy Bypass -File C:/vortex/fastsh/install.ps1 -Project "D:/work/game" -Agent claude-code
+  powershell -NoProfile -ExecutionPolicy Bypass -File C:/fastsh/install.ps1 -Project "D:/work/game" -Agent claude-code
 #>
 [CmdletBinding()]
 param(

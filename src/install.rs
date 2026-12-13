@@ -2084,7 +2084,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static SEQ: AtomicUsize = AtomicUsize::new(0);
-    const EXE: &str = r"C:\vortex\fastsh\bin\fastsh.exe";
+    const EXE: &str = r"C:\fastsh\bin\fastsh.exe";
     const TEAM_MCP: &str = "{\n  // team servers\n  \"mcpServers\": {\n    \"docs\": {\n      \"command\": \"node\",\n      \"args\": [\"tools/docs.mjs\"]\n    }\n  }\n}\n";
 
     struct Sandbox {
