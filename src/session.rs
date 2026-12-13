@@ -1325,7 +1325,6 @@ pub async fn run_doctor() -> String {
     report.push_str(&format!("Binary:   {exe_path}\n"));
     report.push_str(&format!("OS / CPU: Windows · {cpus} logical threads\n"));
     report.push_str(&format!("CWD:      {}\n", cwd.display()));
-    report.push_str(&format!("Web search: {}\n", crate::web::search_provider_status()));
 
     if let Some((root, fs_name, is_refs)) = runner_win::inspect_volume(&cwd) {
         if is_refs {

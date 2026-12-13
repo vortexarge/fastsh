@@ -1109,10 +1109,6 @@
     <div class="cold-hosts" id="coldHosts"></div>
     <div class="cold-actions">
       <button type="button" class="cta-signal" id="coldDiagBtn" data-i18n="menu.runDiag">Run 1s diagnostic</button>
-      <div class="cmd-pill">
-        <span>fastsh install --with-rules</span>
-        <button type="button" class="cmd-copy" id="copyInstallBtn" data-i18n="cold.copy">Copy</button>
-      </div>
     </div>
   </section>
 
@@ -3452,15 +3448,6 @@
     $("menuDiagBtn").addEventListener("click", () => {
       $("moreMenu").classList.remove("open");
       runDiag(null);
-    });
-
-    $("copyInstallBtn").addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText("fastsh install --with-rules");
-        showToast(tr("toast.copiedCmd"));
-      } catch (_) {
-        showToast(tr("toast.copyUnavail"));
-      }
     });
 
     $("menuClearBtn").addEventListener("click", () => {

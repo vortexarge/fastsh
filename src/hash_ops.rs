@@ -1,6 +1,5 @@
 //! Native Windows CNG (`bcrypt.dll`) cryptographic hashing built-ins
-//! (`md5sum`, `sha1sum`, `sha256sum`, `sha384sum`, `sha512sum`) and shared
-//! SHA-256 verification helper for `fastsh update`.
+//! (`md5sum`, `sha1sum`, `sha256sum`, `sha384sum`, `sha512sum`).
 
 use std::fs::File;
 use std::io::{self, Read};
@@ -229,17 +228,6 @@ fn hash_file_with_alg(
     }
     let file = File::open(path).map_err(StreamHashErr::Io)?;
     hash_reader(alg, algo, file, abort_flag)
-}
-
-/// Computes lowercase hex SHA-256 of a file using native Windows CNG (`bcrypt.dll`).
-#[allow(dead_code)]
-pub(crate) fn sha256_file(path: &Path) -> io::Result<String> {
-    let alg = AlgHandle::open(HashAlgo::Sha256)?;
-    match hash_file_with_alg(&alg, HashAlgo::Sha256, path, None) {
-        Ok(hex) => Ok(hex),
-        Err(StreamHashErr::Io(e)) => Err(e),
-        Err(StreamHashErr::Aborted) => Err(io::Error::new(io::ErrorKind::Interrupted, "aborted")),
-    }
 }
 
 /// Computes lowercase hex SHA-256 of an in-memory byte slice using native Windows CNG.

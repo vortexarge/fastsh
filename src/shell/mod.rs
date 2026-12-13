@@ -6,6 +6,7 @@ mod preprocess;
 pub(crate) mod search;
 mod text_ops;
 
+#[cfg(test)]
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -69,10 +70,8 @@ impl CancelHandle {
 #[derive(Debug, Clone)]
 pub struct SourceRef {
     pub url: String,
-    pub cache_path: Option<PathBuf>,
     pub kind: String,
     pub query: Option<String>,
-    pub keep_links: bool,
     pub filtered: bool,
 }
 
@@ -332,17 +331,6 @@ mod tests {
             .unwrap();
         assert_eq!(out_cd.exit_code, 1);
         assert!(out_cd.stderr.contains("blocked by --root"));
-
-        let out_fetch = run_command_with_root(
-            "fetch https://example.com -o ../escaped.bin",
-            None,
-            None,
-            Some(&root),
-        )
-        .await
-        .unwrap();
-        assert_eq!(out_fetch.exit_code, 1);
-        assert!(out_fetch.stderr.contains("blocked by --root"));
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -1115,187 +1103,6 @@ mod tests {
 
         workspace_cache::global().unwatch_root(&base);
         let _ = fs::remove_dir_all(&base);
-    }
-
-    #[tokio::test]
-    async fn fetch_cli_flags_pipes_root_fence_and_sourceref_work() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        use tokio::net::TcpListener;
-
-        let mut big_doc = String::from("# Loopback Paper\n\n## Intro\nLine 4 intro.\n\n");
-        for i in 1..=260 {
-            big_doc.push_str(&format!(
-                "Line {i}: Detailed analysis of ReAdDirectoryChangesW and max_output_bytes in section {i} with padding text so doc clears 30KB easily.\n"
-            ));
-        }
-        let body_arc = Arc::new(big_doc);
-        assert!(body_arc.len() > 30_000);
-
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let body_srv = body_arc.clone();
-        let srv = tokio::spawn(async move {
-            for _ in 0..8 {
-                let Ok((mut sock, _)) = listener.accept().await else {
-                    break;
-                };
-                let body = body_srv.clone();
-                tokio::spawn(async move {
-                    let mut buf = [0u8; 2048];
-                    let _ = sock.read(&mut buf).await;
-                    let resp = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: text/markdown; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                        body.len(),
-                        body
-                    );
-                    let _ = sock.write_all(resp.as_bytes()).await;
-                });
-            }
-        });
-
-        let root_dir = std::env::temp_dir().join(format!("fastsh-fetch-root-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root_dir);
-        fs::create_dir_all(&root_dir).unwrap();
-        let root_str = root_dir.to_string_lossy().to_string();
-        let url = format!("http://127.0.0.1:{}/doc?test={}", addr.port(), std::process::id());
-
-        let bad_q = run_command(&format!("fetch {url} -q foo"), Some(&root_str), None)
-            .await
-            .unwrap();
-        assert_eq!(bad_q.exit_code, 2);
-        assert!(bad_q.stderr.contains("unsupported flag '-q'"));
-
-        let bad_lines = run_command(&format!("fetch {url} --lines 80-42"), Some(&root_str), None)
-            .await
-            .unwrap();
-        assert_eq!(bad_lines.exit_code, 2);
-
-        let full = run_command_with_root(
-            &format!("fetch {url} --fresh"),
-            Some(&root_str),
-            None,
-            Some(&root_dir),
-        )
-        .await
-        .unwrap();
-        assert_eq!(full.exit_code, 0, "stderr: {}", full.stderr);
-        assert!(full.stdout.len() > 30_000, "unexpected chop: {}", full.stdout.len());
-        assert!(full.stdout.contains("Line 260:"));
-        let sr = full
-            .source_ref
-            .as_ref()
-            .expect("unpiped single fetch must attach SourceRef");
-        let cache_txt = sr.cache_path.clone();
-
-        let piped = run_command_with_root(
-            &format!("fetch {url} | wc -l"),
-            Some(&root_str),
-            None,
-            Some(&root_dir),
-        )
-        .await
-        .unwrap();
-        assert_eq!(piped.exit_code, 0, "stderr: {}", piped.stderr);
-        assert!(piped.source_ref.is_none());
-        let wc_lines: usize = piped.stdout.trim().parse().unwrap();
-        assert!(wc_lines >= 260, "expected >= 260 lines, got {wc_lines}");
-
-        let sliced = run_command_with_root(
-            &format!("fetch {url} --lines 42-80"),
-            Some(&root_str),
-            None,
-            Some(&root_dir),
-        )
-        .await
-        .unwrap();
-        assert_eq!(sliced.exit_code, 0, "stderr: {}", sliced.stderr);
-        assert!(sliced.stdout.contains("showing lines 42-80"));
-
-        let queried = run_command_with_root(
-            &format!("fetch {url} --query \"max_output_bytes section 10\""),
-            Some(&root_str),
-            None,
-            Some(&root_dir),
-        )
-        .await
-        .unwrap();
-        assert_eq!(queried.exit_code, 0, "stderr: {}", queried.stderr);
-        assert!(queried.stdout.contains("max_output_bytes"));
-
-        let blocked = run_command_with_root(
-            &format!("fetch {url} -o ../escaped.md"),
-            Some(&root_str),
-            None,
-            Some(&root_dir),
-        )
-        .await
-        .unwrap();
-        assert_eq!(blocked.exit_code, 1);
-        assert!(blocked.stderr.contains("[blocked by --root"));
-
-        srv.abort();
-        if let Some(p) = cache_txt {
-            let _ = fs::remove_file(&p);
-            if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
-                let _ = fs::remove_file(p.with_file_name(format!("{stem}.meta.json")));
-            }
-        }
-        let _ = fs::remove_dir_all(&root_dir);
-    }
-
-    #[tokio::test]
-    async fn fetch_out_dot_under_root_fails_safely_without_tmp_files() {
-        let root_dir =
-            std::env::temp_dir().join(format!("fastsh-fetch-dot-root-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root_dir);
-        let sub_dir = root_dir.join("sub");
-        fs::create_dir_all(&sub_dir).unwrap();
-        let root_str = root_dir.to_string_lossy().to_string();
-        let sub_str = sub_dir.to_string_lossy().to_string();
-        let url = "http://127.0.0.1:1/never-reached";
-
-        let res_root = run_command_with_root(
-            &format!("fetch {url} -o ."),
-            Some(&root_str),
-            None,
-            Some(&root_dir),
-        )
-        .await
-        .unwrap();
-        assert_ne!(res_root.exit_code, 0);
-
-        let res_sub = run_command_with_root(
-            &format!("fetch {url} -o ."),
-            Some(&sub_str),
-            None,
-            Some(&root_dir),
-        )
-        .await
-        .unwrap();
-        assert_ne!(res_sub.exit_code, 0);
-
-        let res_env_sub = run_command_with_root(
-            &format!("env FOO=1 fetch {url} -o ."),
-            Some(&sub_str),
-            None,
-            Some(&root_dir),
-        )
-        .await
-        .unwrap();
-        assert_ne!(res_env_sub.exit_code, 0);
-
-        for dir in [&root_dir, &sub_dir] {
-            for entry in fs::read_dir(dir).unwrap() {
-                let name = entry.unwrap().file_name().to_string_lossy().into_owned();
-                assert!(
-                    !name.contains(".tmp."),
-                    "unexpected temp file '{name}' in {}",
-                    dir.display()
-                );
-            }
-        }
-
-        let _ = fs::remove_dir_all(&root_dir);
     }
 
     #[tokio::test]
@@ -2145,13 +1952,6 @@ mod tests {
         assert_eq!(r_test.exit_code, 0, "stderr: {}", r_test.stderr);
         assert!(!r_test.used_external);
 
-        let r_ws = run_command("env websearch", Some(&cwd_str), None)
-            .await
-            .unwrap();
-        assert_eq!(r_ws.exit_code, 2);
-        assert!(!r_ws.used_external);
-        assert!(r_ws.stderr.contains("missing query"), "{}", r_ws.stderr);
-
         workspace_cache::global().unwatch_root(&base);
         let _ = fs::remove_dir_all(&base);
     }
@@ -2194,59 +1994,6 @@ mod tests {
         );
         assert!(after.stdout.contains("needle_b"), "stdout: {}", after.stdout);
 
-        workspace_cache::global().unwatch_root(&base);
-        let _ = fs::remove_dir_all(&base);
-    }
-
-    #[tokio::test]
-    async fn fetch_o_rejects_raw_dir_suffixes_under_root() {
-        let base = std::env::temp_dir().join(format!("fastsh_fetch_dir_suffix_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        fs::create_dir_all(&base).unwrap();
-        let cwd_str = base.to_string_lossy().into_owned();
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let srv = tokio::spawn(async move {
-            use tokio::io::{AsyncReadExt, AsyncWriteExt};
-            loop {
-                let Ok((mut sock, _)) = listener.accept().await else {
-                    break;
-                };
-                let mut buf = [0u8; 512];
-                let _ = sock.read(&mut buf).await;
-                let _ = sock
-                    .write_all(
-                        b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK",
-                    )
-                    .await;
-            }
-        });
-
-        for flag in [
-            "-o newdir/.",
-            "-o newdir/",
-            "-onewdir/.",
-            "--output newdir/.",
-            "--output=newdir/",
-            r"-o newdir\.",
-        ] {
-            let cmd = format!("fetch {flag} http://{addr}/");
-            let res = run_command_with_root(&cmd, Some(&cwd_str), Some(5_000), Some(&base))
-                .await
-                .unwrap();
-            assert_ne!(
-                res.exit_code, 0,
-                "fetch `{flag}` must reject directory-suffix target instead of creating a file (stdout: {})",
-                res.stdout
-            );
-            assert!(
-                !base.join("newdir").exists(),
-                "fetch `{flag}` created file `newdir`"
-            );
-        }
-
-        srv.abort();
         workspace_cache::global().unwatch_root(&base);
         let _ = fs::remove_dir_all(&base);
     }
@@ -2503,7 +2250,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fastsh_no_builtin_opt_out_and_fetch_websearch_help_work() {
+    async fn fastsh_no_builtin_opt_out_works() {
         let base = std::env::temp_dir().join(format!("fastsh_no_builtin_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let bin_dir = base.join("bin");
@@ -2596,22 +2343,6 @@ mod tests {
         assert_eq!(r_env_i.exit_code, 0, "stderr: {}", r_env_i.stderr);
         assert_eq!(r_env_i.stdout.trim(), "bi_hello");
         assert!(!r_env_i.used_external);
-
-        // `fetch --help` / `websearch --help`
-        for cmd in [
-            "fetch --help",
-            "fetch -h",
-            "env fetch --help",
-            "websearch --help",
-            "websearch -h",
-            "env websearch -h",
-        ] {
-            let h = run_command(cmd, Some(&cwd), None).await.unwrap();
-            assert_eq!(h.exit_code, 0, "{cmd}: {}", h.stderr);
-            assert!(h.stdout.contains("Usage:"), "{cmd}: {}", h.stdout);
-            assert!(h.stderr.is_empty(), "{cmd}: {}", h.stderr);
-            assert_eq!(h.web_hits, 0, "{cmd} must not hit network");
-        }
 
         workspace_cache::global().unwatch_root(&base);
         let _ = fs::remove_dir_all(&base);

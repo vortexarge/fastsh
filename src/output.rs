@@ -6,7 +6,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::digest::{self, JumpHint};
 use crate::shell::{BatchJob, BatchOutput, RunOutput, SourceRef};
-use crate::web;
 
 pub const DEFAULT_RUN_MAX_OUTPUT_BYTES: usize = 16_384;
 pub const DEFAULT_BATCH_MAX_OUTPUT_BYTES: usize = 8_800;
@@ -1729,23 +1728,9 @@ pub(crate) fn render_source_ref(src: &SourceRef, body: &str, budget: usize) -> S
         url: src.url.clone(),
         compact_only: budget < 1_500,
     };
-    let is_raw = src.kind == "raw";
     let kind_hint = Some(src.kind.as_str());
     let rendered = if let Some(ref q) = src.query {
-        if !src.filtered {
-            if let Some(full) = web::read_cached_display_body(
-                &src.url,
-                is_raw,
-                src.keep_links,
-                src.cache_path.as_deref(),
-            ) {
-                digest::extract_query_chunks(&full, q, budget, kind_hint, 0, &hint)
-            } else {
-                digest::extract_query_chunks(body, q, budget, kind_hint, 0, &hint)
-            }
-        } else {
-            digest::extract_query_chunks(body, q, budget, kind_hint, 0, &hint)
-        }
+        digest::extract_query_chunks(body, q, budget, kind_hint, 0, &hint)
     } else {
         digest::smart_digest(body, budget, kind_hint, 0, &hint)
     };
@@ -3217,10 +3202,8 @@ mod tests {
         let mut run = mk_run(&big_md);
         run.source_ref = Some(SourceRef {
             url: "https://docs.example.test/guide".into(),
-            cache_path: None,
             kind: "md".into(),
             query: None,
-            keep_links: false,
             filtered: false,
         });
         let formatted = format_capped_run(&run, 2_200, false);
@@ -3311,10 +3294,8 @@ mod tests {
         let mut run_web_a = mk_run(&web_a);
         run_web_a.source_ref = Some(SourceRef {
             url: long_url_a.clone(),
-            cache_path: None,
             kind: "md".into(),
             query: None,
-            keep_links: false,
             filtered: false,
         });
         jobs.push(BatchJob {
@@ -3340,10 +3321,8 @@ mod tests {
         let mut run_web_b = mk_run(&"x".repeat(4000));
         run_web_b.source_ref = Some(SourceRef {
             url: long_url_b.clone(),
-            cache_path: Some(tmp_txt.clone()),
             kind: "md".into(),
             query: Some("ReadDirectoryChangesW watcher".into()),
-            keep_links: false,
             filtered: false,
         });
         jobs.push(BatchJob {
@@ -3727,62 +3706,6 @@ mod tests {
                 let _ = std::fs::remove_file(rest[..end].trim());
             }
         }
-    }
-
-    #[test]
-    fn render_source_ref_respects_filtered_and_raw_semantics() {
-        let pid = std::process::id();
-        let cache_file = std::env::temp_dir().join(format!("fastsh-render-src-{pid}.txt"));
-        let full_doc = "# Full Document\n\n## Alpha Section\nContains alpha_secret_token here.\n\n## Beta Section\nContains beta_only_token with [DocLink](https://docs.example.test/sub).\n";
-        std::fs::write(&cache_file, full_doc).unwrap();
-
-        // 1. filtered: true must NOT replace filtered body with unfiltered cache
-        let filtered_src = SourceRef {
-            url: "https://docs.example.test/page".into(),
-            cache_path: Some(cache_file.clone()),
-            kind: "md".into(),
-            query: Some("alpha_secret_token".into()),
-            keep_links: false,
-            filtered: true,
-        };
-        let filtered_body = "## Beta Section\nContains beta_only_token.\n";
-        let out_filtered = render_source_ref(&filtered_src, filtered_body, 600);
-        assert!(
-            out_filtered.contains("beta_only_token"),
-            "filtered body was lost:\n{out_filtered}"
-        );
-        assert!(
-            !out_filtered.contains("alpha_secret_token"),
-            "unfiltered cache leaked past filtered=true:\n{out_filtered}"
-        );
-
-        // 2. filtered: false uses cached full body for query re-ranking
-        let unfiltered_src = SourceRef {
-            filtered: false,
-            ..filtered_src
-        };
-        let out_unfiltered = render_source_ref(&unfiltered_src, "placeholder", 600);
-        assert!(
-            out_unfiltered.contains("alpha_secret_token"),
-            "expected cached query match:\n{out_unfiltered}"
-        );
-
-        // 3. kind: "raw" preserves raw markdown links (does not strip same-origin links)
-        let raw_src = SourceRef {
-            url: "https://docs.example.test/page".into(),
-            cache_path: Some(cache_file.clone()),
-            kind: "raw".into(),
-            query: Some("beta_only_token".into()),
-            keep_links: false,
-            filtered: false,
-        };
-        let out_raw = render_source_ref(&raw_src, "placeholder", 600);
-        assert!(
-            out_raw.contains("https://docs.example.test/sub"),
-            "raw mode stripped link:\n{out_raw}"
-        );
-
-        let _ = std::fs::remove_file(&cache_file);
     }
 
     #[test]

@@ -34,7 +34,6 @@ use crate::builtins_text::{
 use crate::encoding::{run_iconv_sync, IconvCommand};
 use crate::hash_ops::{run_hash_sync, HashAlgo, HashCommand};
 use crate::runner_win;
-use crate::web;
 use crate::workspace_cache;
 
 use super::fence::{
@@ -54,7 +53,7 @@ use super::preprocess::{
     preprocess_arithmetic, preprocess_command, preprocess_multiple_redirects,
     preprocess_param_expansions, rewrite_dynamic_commands, rewrite_shell_words_into,
     unescape_backtick_body, uppercase_var_names, validate_shell_complexity, AstWalkInfo,
-    FetchPipeSpec, MultiRedirOp, MultiRedirSpec, ParamOp, RewriteEntry, RewriteTable,
+    MultiRedirOp, MultiRedirSpec, ParamOp, RewriteEntry, RewriteTable,
     ARITH_EXEC_INTERNAL, DYN_EXEC_INTERNAL, MAX_SHELL_NEST_DEPTH, MULTI_REDIR_INTERNAL,
     PARAM_EXEC_INTERNAL, WORD_EXEC_INTERNAL, WORD_SETVAR_INTERNAL,
 };
@@ -875,71 +874,6 @@ fn d_time(
     })
 }
 
-fn d_fetch(
-    _n: &str,
-    args: &[String],
-    cwd: &Path,
-    env: &HashMap<OsString, OsString>,
-    ctx: &ExecCtx,
-    _stdin: Option<ShellPipeReader>,
-) -> (i32, String, String) {
-    let opts = match parse_fetch_args(args, cwd, None, ctx) {
-        Ok(Some(o)) => o,
-        Ok(None) => return (0, FETCH_USAGE.to_string(), String::new()),
-        Err(msg) => {
-            let code = if msg.starts_with("[blocked by --root") { 1 } else { 2 };
-            return (code, String::new(), format!("{msg}\n"));
-        }
-    };
-    let out_saved = opts.out_file.clone();
-    let res = block_on_tokio_future(web::fetch_url_with_root_env(
-        opts,
-        ctx.root.as_deref(),
-        Some(env),
-    ));
-    if let Some(p) = out_saved {
-        if res.exit_code == 0 {
-            workspace_cache::global().invalidate_file_mutation(&p, true);
-        }
-    }
-    ctx.stats.meta.lock().web_tag = Some(res.web_tag);
-    ctx.stats.web_hits.fetch_add(1, Ordering::Relaxed);
-    ctx.stats
-        .web_raw_bytes
-        .fetch_add(res.original_bytes, Ordering::Relaxed);
-    if res.from_cache {
-        ctx.stats.web_cached_hits.fetch_add(1, Ordering::Relaxed);
-    }
-    (res.exit_code, res.stdout, res.stderr)
-}
-
-fn d_websearch(
-    _n: &str,
-    args: &[String],
-    _cwd: &Path,
-    env: &HashMap<OsString, OsString>,
-    ctx: &ExecCtx,
-    _stdin: Option<ShellPipeReader>,
-) -> (i32, String, String) {
-    let opts = match parse_websearch_args(args) {
-        Ok(Some(o)) => o,
-        Ok(None) => return (0, WEBSEARCH_USAGE.to_string(), String::new()),
-        Err(msg) => return (2, String::new(), format!("{msg}\n")),
-    };
-    let res = block_on_tokio_future(web::run_websearch_with_env(opts, env));
-    ctx.stats.meta.lock().web_tag = Some(res.web_tag);
-    ctx.stats
-        .web_hits
-        .fetch_add(res.fetched_pages.max(1), Ordering::Relaxed);
-    ctx.stats
-        .web_raw_bytes
-        .fetch_add(res.original_bytes, Ordering::Relaxed);
-    ctx.stats
-        .web_cached_hits
-        .fetch_add(res.cached_hits, Ordering::Relaxed);
-    (res.exit_code, res.stdout, res.stderr)
-}
-
 static BUILTIN_REGISTRY: &[BuiltinSpec] = &[
     BuiltinSpec::full("rg", Some(|c, _, _| Some(Rc::new(SearchCommand { is_rg: true, ctx: c.clone() }))), d_search, DirectTier::Fast, false, false),
     BuiltinSpec::full("grep", Some(|c, _, _| Some(Rc::new(SearchCommand { is_rg: false, ctx: c.clone() }))), d_search, DirectTier::Fast, false, false),
@@ -981,22 +915,6 @@ static BUILTIN_REGISTRY: &[BuiltinSpec] = &[
     BuiltinSpec::full("iconv", Some(|c, _, _| Some(Rc::new(IconvCommand { ctx: c.clone() }))), d_iconv, DirectTier::Fast, false, false),
     BuiltinSpec::full("outline", Some(|c, _, _| Some(Rc::new(OutlineCommand { ctx: c.clone() }))), d_outline, DirectTier::Fast, false, false),
     BuiltinSpec::full("slice", Some(|c, _, _| Some(Rc::new(SliceCommand { ctx: c.clone() }))), d_slice, DirectTier::Fast, false, false),
-    BuiltinSpec::full(
-        "fetch",
-        Some(|c, info, _| {
-            Some(Rc::new(FetchCommand {
-                ctx: c.clone(),
-                fetch_pipes: Arc::new(info.fetch_pipes.clone()),
-                has_unpiped_fetch: info.has_unpiped_fetch,
-                is_single_fetch: info.is_single_fetch,
-            }))
-        }),
-        d_fetch,
-        DirectTier::None,
-        false,
-        false,
-    ),
-    BuiltinSpec::full("websearch", Some(|c, _, _| Some(Rc::new(WebsearchCommand { stats: c.stats.clone() }))), d_websearch, DirectTier::None, false, false),
     BuiltinSpec::full("mkdir", Some(|c, _, _| Some(Rc::new(GuardedMkdirCommand { ctx: c.clone() }))), d_mkdir, DirectTier::None, false, false),
     BuiltinSpec::full("rm", Some(|c, _, _| Some(Rc::new(GuardedRmCommand { ctx: c.clone() }))), d_rm, DirectTier::None, false, false),
     BuiltinSpec::full("cp", Some(|c, _, _| Some(Rc::new(GuardedCpCommand { ctx: c.clone() }))), d_cp, DirectTier::None, false, false),
@@ -3646,274 +3564,6 @@ pub(crate) async fn write_pipes_async(
     .await;
 }
 
-const FETCH_USAGE: &str = "\
-Usage: fetch <url> [OPTIONS]
-Options:
-  --raw              Print raw response without HTML-to-markdown or smart digest
-  --fresh            Bypass 1-hour cache
-  --links            Preserve markdown links in output
-  --max-chars N      Maximum output characters (0 = full markdown without smart digest)
-  -n, --lines A-B    Extract line range (or N for 1..=N)
-  --find REGEX       Filter lines matching regex
-  --section HEADING  Extract matching section
-  -q, --query TEXT   Search/rank sections by query
-  --timeout MS       Request timeout in milliseconds
-  -o, --output FILE  Save response body to file
-  -h, --help         Show this help message\n";
-
-const FETCH_FLAGS: &[FlagSpec] = &[
-    FlagSpec::flag("help", Some('h'), Some("help")),
-    FlagSpec::flag("raw", None, Some("raw")),
-    FlagSpec::flag("fresh", None, Some("fresh")),
-    FlagSpec::flag("links", None, Some("links")),
-    FlagSpec::usize_range("max_chars", None, Some("max-chars"), 0, usize::MAX),
-    FlagSpec::str("lines", Some('n'), Some("lines")),
-    FlagSpec::str("find", None, Some("find")),
-    FlagSpec::str("section", None, Some("section")),
-    FlagSpec::str("query", None, Some("query")).with_aliases(&["q"]),
-    FlagSpec::u64_range("timeout", None, Some("timeout"), 0, u64::MAX),
-    FlagSpec::str("output", Some('o'), Some("output")),
-];
-
-struct FetchCommand {
-    ctx: ExecCtx,
-    fetch_pipes: Arc<Vec<FetchPipeSpec>>,
-    has_unpiped_fetch: bool,
-    is_single_fetch: bool,
-}
-
-impl ShellCommand for FetchCommand {
-    fn execute(&self, context: ShellCommandContext) -> LocalBoxFuture<'static, ExecuteResult> {
-        self.ctx.stats.used_builtin.store(true, Ordering::Relaxed);
-        let ctx = self.ctx.clone();
-        let fetch_pipes = self.fetch_pipes.clone();
-        let has_unpiped_fetch = self.has_unpiped_fetch;
-        let is_single_fetch = self.is_single_fetch;
-        async move {
-            let args = arg_strings(&context.args);
-            let cwd = context.state.cwd().clone();
-            let stdout = context.stdout;
-            let stderr = context.stderr;
-
-            let (is_piped, pipe_lines) = if let Some((_, piped, lines)) =
-                fetch_pipes.iter().find(|(ak, _, _)| *ak == args)
-            {
-                (*piped, *lines)
-            } else if !has_unpiped_fetch && fetch_pipes.len() == 1 {
-                (fetch_pipes[0].1, fetch_pipes[0].2)
-            } else {
-                (false, None)
-            };
-
-            let opts = match parse_fetch_args(&args, &cwd, pipe_lines.map(|n| (1, n)), &ctx) {
-                Ok(Some(o)) => o,
-                Ok(None) => {
-                    write_pipes_async(stdout, stderr, FETCH_USAGE.as_bytes().to_vec(), Vec::new()).await;
-                    return ExecuteResult::from_exit_code(0);
-                }
-                Err(msg) => {
-                    let code = if msg.starts_with("[blocked by --root") { 1 } else { 2 };
-                    return async_err_continue(stdout, stderr, msg, code, Vec::new()).await;
-                }
-            };
-
-            let out_saved = opts.out_file.clone();
-            let env = context.state.env_vars().clone();
-            let res = web::fetch_url_with_root_env(opts, ctx.root.as_deref(), Some(&env)).await;
-            if let Some(p) = out_saved {
-                if res.exit_code == 0 {
-                    workspace_cache::global().invalidate_file_mutation(&p, true);
-                }
-            }
-            {
-                let mut meta = ctx.stats.meta.lock();
-                meta.web_tag = Some(res.web_tag);
-                if is_single_fetch && !is_piped {
-                    meta.source_ref = res.source_ref;
-                }
-            }
-            ctx.stats.web_hits.fetch_add(1, Ordering::Relaxed);
-            ctx.stats
-                .web_raw_bytes
-                .fetch_add(res.original_bytes, Ordering::Relaxed);
-            if res.from_cache {
-                ctx.stats.web_cached_hits.fetch_add(1, Ordering::Relaxed);
-            }
-            write_pipes_async(stdout, stderr, res.stdout.into_bytes(), res.stderr.into_bytes()).await;
-            ExecuteResult::from_exit_code(res.exit_code)
-        }
-        .boxed_local()
-    }
-}
-
-fn parse_fetch_line_range(v: &str) -> Result<(usize, usize), String> {
-    if let Some((a, b)) = v.split_once('-') {
-        let start: usize = a
-            .trim()
-            .parse()
-            .map_err(|_| format!("fetch: invalid --lines '{v}' (expected N or START-END)"))?;
-        let end: usize = b
-            .trim()
-            .parse()
-            .map_err(|_| format!("fetch: invalid --lines '{v}' (expected N or START-END)"))?;
-        if start == 0 || end < start {
-            return Err(format!(
-                "fetch: invalid --lines '{v}' (expected 1 <= START <= END)"
-            ));
-        }
-        Ok((start, end))
-    } else {
-        let n: usize = v
-            .trim()
-            .parse()
-            .map_err(|_| format!("fetch: invalid --lines '{v}' (expected N or START-END)"))?;
-        if n == 0 {
-            return Err(format!("fetch: invalid --lines '{v}' (must be >= 1)"));
-        }
-        Ok((1, n))
-    }
-}
-
-fn resolve_fetch_out_path(cwd: &Path, raw: &str, ctx: &ExecCtx) -> Result<PathBuf, String> {
-    if raw.trim().is_empty() {
-        return Err("fetch: -o requires a non-empty file path".to_string());
-    }
-    let resolved = ctx.resolve_path(cwd, raw, PathAccess::Write)?;
-    if crate::atomic_fs::is_raw_dir_target(raw) {
-        return Err(format!("fetch: output target '{raw}' is a directory"));
-    }
-    Ok(resolved)
-}
-
-fn parse_fetch_args(
-    args: &[String],
-    cwd: &Path,
-    default_lines: Option<(usize, usize)>,
-    ctx: &ExecCtx,
-) -> Result<Option<web::FetchOptions>, String> {
-    let parsed = PosixArgParser::parse("fetch", FETCH_FLAGS, args, ParseOptions::default())?;
-    if parsed.has("help") {
-        return Ok(None);
-    }
-    let lines = match parsed.last_str("lines") {
-        Some(v) => Some(parse_fetch_line_range(v)?),
-        None => default_lines,
-    };
-    let out_file = match parsed.last_str("output") {
-        Some(v) => Some(resolve_fetch_out_path(cwd, v, ctx)?),
-        None => None,
-    };
-    let mut pos = parsed.positionals().iter();
-    let url = pos
-        .next()
-        .cloned()
-        .ok_or_else(|| "fetch: missing URL (usage: fetch <url> [--raw] [--fresh] [--links] [--lines A-B] [--find RE] [--section HD] [--query Q] [-o FILE])".to_string())?;
-    if let Some(extra) = pos.next() {
-        return Err(format!("fetch: unexpected extra argument '{extra}'"));
-    }
-
-    Ok(Some(web::FetchOptions {
-        url,
-        raw: parsed.has("raw"),
-        fresh: parsed.has("fresh"),
-        keep_links: parsed.has("links"),
-        max_chars: parsed.last_usize("max_chars"),
-        lines,
-        find: parsed.last_str("find").map(str::to_string),
-        section: parsed.last_str("section").map(str::to_string),
-        query: parsed.last_str("query").map(str::to_string),
-        timeout_ms: parsed.last_u64("timeout"),
-        out_file,
-    }))
-}
-
-const WEBSEARCH_USAGE: &str = "\
-Usage: websearch <query>... [OPTIONS]
-Options:
-  -n, --limit N      Maximum search results (default 8)
-  --fetch N          Fetch and digest top N result pages
-  --max-chars N      Maximum output characters per page
-  --fresh            Bypass search/page cache
-  --timeout MS       Request timeout in milliseconds
-  -h, --help         Show this help message\n";
-
-const WEBSEARCH_FLAGS: &[FlagSpec] = &[
-    FlagSpec::flag("help", Some('h'), Some("help")),
-    FlagSpec::flag("fresh", None, Some("fresh")),
-    FlagSpec::usize_range("limit", Some('n'), Some("limit"), 0, usize::MAX),
-    FlagSpec::usize_range("fetch", None, Some("fetch"), 0, usize::MAX),
-    FlagSpec::usize_range("max_chars", None, Some("max-chars"), 0, usize::MAX),
-    FlagSpec::u64_range("timeout", None, Some("timeout"), 0, u64::MAX),
-];
-
-struct WebsearchCommand {
-    stats: Arc<ExecStats>,
-}
-
-impl ShellCommand for WebsearchCommand {
-    fn execute(&self, context: ShellCommandContext) -> LocalBoxFuture<'static, ExecuteResult> {
-        self.stats.used_builtin.store(true, Ordering::Relaxed);
-        let stats = self.stats.clone();
-        async move {
-            let args = arg_strings(&context.args);
-            let stdout = context.stdout;
-            let stderr = context.stderr;
-
-            let env = context.state.env_vars().clone();
-            let opts = match parse_websearch_args(&args) {
-                Ok(Some(o)) => o,
-                Ok(None) => {
-                    write_pipes_async(stdout, stderr, WEBSEARCH_USAGE.as_bytes().to_vec(), Vec::new()).await;
-                    return ExecuteResult::from_exit_code(0);
-                }
-                Err(msg) => {
-                    return async_err_continue(stdout, stderr, msg, 2, Vec::new()).await;
-                }
-            };
-
-            let res = web::run_websearch_with_env(opts, &env).await;
-            stats.meta.lock().web_tag = Some(res.web_tag);
-            stats
-                .web_hits
-                .fetch_add(res.fetched_pages.max(1), Ordering::Relaxed);
-            stats
-                .web_raw_bytes
-                .fetch_add(res.original_bytes, Ordering::Relaxed);
-            stats
-                .web_cached_hits
-                .fetch_add(res.cached_hits, Ordering::Relaxed);
-            write_pipes_async(stdout, stderr, res.stdout.into_bytes(), res.stderr.into_bytes()).await;
-            ExecuteResult::from_exit_code(res.exit_code)
-        }
-        .boxed_local()
-    }
-}
-
-fn parse_websearch_args(args: &[String]) -> Result<Option<web::SearchOptions>, String> {
-    let parsed = PosixArgParser::parse("websearch", WEBSEARCH_FLAGS, args, ParseOptions::default())?;
-    if parsed.has("help") {
-        return Ok(None);
-    }
-    let limit = parsed.last_usize("limit").unwrap_or(8);
-    let fetch_count = parsed.last_usize("fetch").unwrap_or(0);
-    let query_parts = parsed.positionals();
-    if query_parts.is_empty() {
-        return Err(
-            "websearch: missing query (usage: websearch <query> [-n 8] [--fetch N] [--max-chars N])"
-                .to_string(),
-        );
-    }
-    let effective_limit = limit.max(fetch_count).max(1);
-    Ok(Some(web::SearchOptions {
-        query: query_parts.join(" "),
-        limit: effective_limit,
-        fetch_count,
-        max_chars: parsed.last_usize("max_chars"),
-        fresh: parsed.has("fresh"),
-        timeout_ms: parsed.last_u64("timeout"),
-    }))
-}
-
 struct ExternalWinCommand {
     command_name: String,
     ctx: ExecCtx,
@@ -5607,18 +5257,6 @@ where
         ctx.record_lossy_replacements(dec_out.invalid_sequences + dec_err.invalid_sequences);
         (code, dec_out.text, dec_err.text)
     })
-}
-
-fn block_on_tokio_future<F: std::future::Future>(fut: F) -> F::Output {
-    if let Ok(handle) = tokio::runtime::Handle::try_current() {
-        handle.block_on(fut)
-    } else {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("create fallback tokio runtime")
-            .block_on(fut)
-    }
 }
 
 /// Shared subcommand dispatcher for `xargs`, `env`, and `find -exec` (direct zero-injection fast path).

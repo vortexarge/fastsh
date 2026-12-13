@@ -1437,7 +1437,7 @@ pub(crate) fn run_du_sync(args: &[String], cwd: &Path, ctx: &ExecCtx) -> (i32, S
         if !meta.is_dir() {
             let sz = meta.len();
             let disp = if human {
-                crate::web::format_bytes(sz as usize)
+                format_bytes(sz as usize)
             } else {
                 format!("{}", sz.div_ceil(1024))
             };
@@ -1477,7 +1477,7 @@ pub(crate) fn run_du_sync(args: &[String], cwd: &Path, ctx: &ExecCtx) -> (i32, S
         if summarize {
             let tot = totals.get(&root).copied().unwrap_or(0);
             let disp = if human {
-                crate::web::format_bytes(tot as usize)
+                format_bytes(tot as usize)
             } else {
                 format!("{}", tot.div_ceil(1024))
             };
@@ -1489,7 +1489,7 @@ pub(crate) fn run_du_sync(args: &[String], cwd: &Path, ctx: &ExecCtx) -> (i32, S
                 let depth = dir.strip_prefix(&root).map(|r| r.components().count()).unwrap_or(0);
                 if max_depth.map(|m| depth <= m).unwrap_or(true) {
                     let disp = if human {
-                        crate::web::format_bytes(sz as usize)
+                        format_bytes(sz as usize)
                     } else {
                         format!("{}", sz.div_ceil(1024))
                     };
@@ -6551,5 +6551,15 @@ mod tests {
             };
         }
         drop(deep_stmt);
+    }
+}
+
+fn format_bytes(bytes: usize) -> String {
+    if bytes < 1024 {
+        format!("{bytes}B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1}KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1}MB", bytes as f64 / (1024.0 * 1024.0))
     }
 }

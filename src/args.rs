@@ -187,6 +187,7 @@ impl ParsedArgs {
         self.occurrences.iter().map(|(id, val)| (*id, val))
     }
 
+    #[cfg(test)]
     pub fn positionals(&self) -> &[String] {
         &self.positionals
     }

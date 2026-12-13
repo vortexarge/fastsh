@@ -1,7 +1,5 @@
 use std::collections::{HashMap, HashSet};
 
-use grep_matcher::Matcher;
-use grep_regex::RegexMatcherBuilder;
 use serde_json::{Map, Value};
 
 use crate::builtins_code;
@@ -476,6 +474,7 @@ fn collect_segments(text: &str) -> (Vec<&str>, Vec<usize>) {
     (segments, line_starts)
 }
 
+#[cfg(test)]
 pub(crate) fn classify_doc(text: &str, kind_hint: Option<&str>) -> DocKind {
     DocProfile::analyze(text, kind_hint, false).kind
 }
@@ -592,13 +591,6 @@ fn scan_md_links_line(
     out
 }
 
-pub(crate) fn rewrite_md_links_line(
-    line: &str,
-    rewrite: &mut impl FnMut(&str, &str) -> String,
-) -> String {
-    scan_md_links_line(line, false, rewrite)
-}
-
 fn strip_md_links_inline_depth(s: &str, drop_bare_anchors: bool, depth: usize) -> String {
     let out = scan_md_links_line(s, true, &mut |label, _url| {
         if drop_bare_anchors && is_anchor_glyph(label) {
@@ -700,6 +692,7 @@ fn extract_preview(slice: &str, skip_first_line: bool) -> String {
     String::new()
 }
 
+#[cfg(test)]
 pub(crate) fn parse_chunks(text: &str, kind: DocKind) -> Vec<Chunk> {
     if text.is_empty() {
         return Vec::new();
@@ -1195,16 +1188,6 @@ fn query_terms(query: &str) -> Vec<String> {
     base
 }
 
-fn find_chunk_breadcrumb(chunks: &[Chunk], line_1based: usize) -> Option<&str> {
-    let pos = chunks.partition_point(|c| c.end_line < line_1based);
-    let c = chunks.get(pos)?;
-    if c.start_line <= line_1based && line_1based <= c.end_line && !c.breadcrumb.is_empty() {
-        Some(c.breadcrumb.as_str())
-    } else {
-        None
-    }
-}
-
 #[derive(Debug, Clone)]
 pub enum JumpHint {
     Web { url: String, compact_only: bool },
@@ -1506,62 +1489,6 @@ pub(crate) fn extract_query_chunks(
     } else {
         out
     }
-}
-
-pub(crate) fn extract_find_with_breadcrumbs(
-    text: &str,
-    pattern: &str,
-    line_offset: usize,
-) -> Result<String, (i32, String)> {
-    let matcher = RegexMatcherBuilder::new()
-        .case_insensitive(true)
-        .build(pattern)
-        .map_err(|e| (2, format!("fetch --find: invalid regex '{pattern}': {e}")))?;
-
-    let kind = classify_doc(text, None);
-    let chunks = parse_chunks(text, kind);
-    let lines: Vec<&str> = text.lines().collect();
-    if lines.is_empty() {
-        return Ok(format!("[no matches for '{pattern}']"));
-    }
-
-    let mut windows: Vec<(usize, usize)> = Vec::new();
-    for (idx, line) in lines.iter().enumerate() {
-        if matcher.is_match(line.as_bytes()).unwrap_or(false) {
-            let lo = idx.saturating_sub(2);
-            let hi = (idx + 2).min(lines.len() - 1);
-            if let Some(last) = windows.last_mut() {
-                if lo <= last.1 + 1 {
-                    last.1 = last.1.max(hi);
-                    continue;
-                }
-            }
-            windows.push((lo, hi));
-        }
-    }
-
-    if windows.is_empty() {
-        return Ok(format!("[no matches for '{pattern}']"));
-    }
-
-    let mut out = String::new();
-    for (pos, (lo, hi)) in windows.into_iter().enumerate() {
-        if pos > 0 {
-            out.push_str("\n---\n");
-        }
-        let s = lo + 1 + line_offset;
-        let e = hi + 1 + line_offset;
-        if let Some(bc) = find_chunk_breadcrumb(&chunks, lo + 1) {
-            out.push_str(&format!("[in: {bc} (L{s}-{e})]\n"));
-        } else {
-            out.push_str(&format!("[in: L{s}-{e}]\n"));
-        }
-        for line in &lines[lo..=hi] {
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    Ok(out)
 }
 
 // ============================================================================

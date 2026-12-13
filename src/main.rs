@@ -9,13 +9,13 @@ mod encoding;
 mod hash_ops;
 mod install;
 mod metrics;
+#[cfg(test)]
+mod net_policy;
 mod output;
 mod runner_win;
 mod session;
 mod shell;
 mod ui;
-mod update;
-mod web;
 mod workspace_cache;
 
 use std::io::{IsTerminal, Read, Write};
@@ -75,37 +75,30 @@ enum Commands {
     },
     /// Run 1-second latency profiler and Windows 11 Dev Drive check
     Doctor,
-    /// Auto-configure fastsh for installed AI coding agents
+    /// Register this fastsh executable as an MCP server inside one project folder
     Install {
-        /// Preview detected agents and target config paths without modifying files
+        /// Project folder to configure (defaults to the current directory)
         #[arg(long)]
-        dry_run: bool,
-        /// Optional safety fence directory passed as `--root` in generated MCP configs
-        #[arg(long)]
-        root: Option<String>,
-        /// Also write concise fastsh usage rules and enforcement hooks for detected agents
-        #[arg(long)]
-        with_rules: bool,
-        /// Skip installing PreToolUse enforcement hooks when using --with-rules
-        #[arg(long)]
-        no_hooks: bool,
-        /// Only configure these agents (comma-separated ids, e.g. claude-code,zcode)
+        project: Option<String>,
+        /// Agent ids (comma-separated): claude-code, cursor, vscode, codex, gemini-cli, antigravity.
+        /// When omitted, the calling agent is guessed from the environment.
         #[arg(long, value_delimiter = ',')]
-        only: Option<Vec<String>>,
-        /// Target a specific profile for profile-based agents such as DSH (overrides DSH_PROFILE)
-        #[arg(long)]
-        profile: Option<String>,
-    },
-    /// Remove fastsh from detected AI coding agent configs
-    Uninstall {
-        /// Preview changes without modifying files
+        agent: Option<Vec<String>>,
+        /// Show what would change without writing anything
         #[arg(long)]
         dry_run: bool,
     },
-    /// Evaluate a PreToolUse hook payload from stdin for antigravity, claude-code, or zcode
-    Hook {
-        /// Target agent host: antigravity, claude-code, or zcode
-        host: String,
+    /// Remove fastsh from one project folder (all supported agents unless --agent is given)
+    Uninstall {
+        /// Project folder to clean (defaults to the current directory)
+        #[arg(long)]
+        project: Option<String>,
+        /// Agent ids (comma-separated) to remove; all of them when omitted
+        #[arg(long, value_delimiter = ',')]
+        agent: Option<Vec<String>>,
+        /// Show what would change without writing anything
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Start MCP stdio server
     Mcp {
@@ -145,12 +138,6 @@ enum Commands {
         /// Initial end date filter (YYYY-MM-DD, inclusive)
         #[arg(long, value_name = "YYYY-MM-DD")]
         to: Option<String>,
-    },
-    /// Check for or install the latest verified GitHub release of fastsh
-    Update {
-        /// Only check whether a newer release is available without modifying the binary
-        #[arg(long)]
-        check: bool,
     },
 }
 
@@ -383,7 +370,7 @@ fn link_mcp_cancel(ctx: &rmcp::service::RequestContext<rmcp::RoleServer>) -> (sh
 
 #[tool_router]
 impl FastshMcp {
-    #[tool(description = "Run a single POSIX/bash command in-process (rg, grep, fd, find, ls, cat, head, tail, wc, sort, uniq, sed, diff, cut, tr, awk, jq, xargs, tee, nl, stat, du, outline, slice, fetch, websearch, mkdir, rm, cp, mv, fold, compact) or isolated Windows external .exe with zero orphan-pipe hangs.")]
+    #[tool(description = "Run a single POSIX/bash command in-process (rg, grep, fd, find, ls, cat, head, tail, wc, sort, uniq, sed, diff, cut, tr, awk, jq, xargs, tee, nl, stat, du, outline, slice, mkdir, rm, cp, mv, fold, compact) or isolated Windows external .exe with zero orphan-pipe hangs.")]
     async fn run(
         &self,
         ctx: rmcp::service::RequestContext<rmcp::RoleServer>,
@@ -682,7 +669,7 @@ impl FastshMcp {
 impl ServerHandler for FastshMcp {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
-            "Fast cached Windows shell MCP (subset POSIX parser — no if/for/while/case loops, shell functions, or PowerShell cmdlets; built-in `ls` emits no `total` header line). Prefer `run_batch` with top-level `cwd` + `cmds: [...]` (or `jobs` with `id`/`after` DAG) instead of shell loops. In-process built-ins: `rg --counts`, `fd --max-results N`, `fd | xargs wc -l`, `awk`, `jq`, `cut`, `tr`, `outline`, `slice a:1-80 b:20-90`, `diff`, `fetch --find/--section/--lines`, and `session(wait_for=...)`.",
+            "Fast cached Windows shell MCP (subset POSIX parser — no if/for/while/case loops, shell functions, or PowerShell cmdlets; built-in `ls` emits no `total` header line). Prefer `run_batch` with top-level `cwd` + `cmds: [...]` (or `jobs` with `id`/`after` DAG) instead of shell loops. In-process built-ins: `rg --counts`, `fd --max-results N`, `fd | xargs wc -l`, `awk`, `jq`, `cut`, `tr`, `outline`, `slice a:1-80 b:20-90`, `diff`, and `session(wait_for=...)`.",
         )
     }
 
@@ -790,15 +777,6 @@ fn main() -> anyhow::Result<()> {
     }
 
     let cli = Cli::parse();
-    if let Some(Commands::Hook { host }) = cli.command {
-        let out = install::run_hook_infallible(&host);
-        let mut stdout = std::io::stdout().lock();
-        let _ = std::io::Write::write_all(&mut stdout, out.as_bytes());
-        let _ = std::io::Write::write_all(&mut stdout, b"\n");
-        let _ = std::io::Write::flush(&mut stdout);
-        return Ok(());
-    }
-
     const WORKER_THREAD_STACK_BYTES: usize = 8 * 1024 * 1024;
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -1042,34 +1020,27 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
             println!("{}", session::run_doctor().await);
         }
         Commands::Install {
+            project,
+            agent,
             dry_run,
-            root,
-            with_rules,
-            no_hooks,
-            only,
-            profile,
-        } => match install::run_install_opts(
-            dry_run,
-            root.as_deref(),
-            with_rules,
-            no_hooks,
-            only.as_deref(),
-            profile.as_deref(),
-        ) {
+        } => match install::run_install(project.as_deref(), agent.as_deref(), dry_run) {
             Ok(msg) => println!("{msg}"),
             Err(e) => {
                 eprintln!("install error: {e}");
                 std::process::exit(1);
             }
         },
-        Commands::Uninstall { dry_run } => match install::run_uninstall(dry_run) {
+        Commands::Uninstall {
+            project,
+            agent,
+            dry_run,
+        } => match install::run_uninstall(project.as_deref(), agent.as_deref(), dry_run) {
             Ok(msg) => println!("{msg}"),
             Err(e) => {
                 eprintln!("uninstall error: {e}");
                 std::process::exit(1);
             }
         },
-        Commands::Hook { .. } => unreachable!("handled cleanly before runtime startup"),
         Commands::Mcp { root } => {
             let resolved_root = resolve_cli_root(root)?;
             let mcp = FastshMcp::new(resolved_root);
@@ -1118,13 +1089,6 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
                 .map_err(anyhow::Error::msg)?;
             ui::run_ui_server_with_range(port, no_open, browser, None, date_range)?;
         }
-        Commands::Update { check } => match update::run_update(check).await {
-            Ok(msg) => print!("{msg}"),
-            Err(e) => {
-                eprintln!("update error: {e}");
-                std::process::exit(1);
-            }
-        },
     }
 
     Ok(())
@@ -1340,10 +1304,8 @@ mod tests {
             hint: None,
             source_ref: has_ref.then(|| shell::SourceRef {
                 url: "https://doc.rust-lang.org/std/string/struct.String.html".into(),
-                cache_path: None,
                 kind: kind.into(),
                 query: None,
-                keep_links: false,
                 filtered,
             }),
             web_raw_bytes: big_md.len(),

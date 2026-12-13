@@ -2,6 +2,9 @@
 /target
 /dist
 
+# Exe built on this machine by install.ps1
+/bin/
+
 # Binaries, symbols, and backups
 *.exe
 *.pdb

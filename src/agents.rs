@@ -1,90 +1,4 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JsonServerShape {
-    /// `{ "command": "<exe>", "args": [...] }`
-    Standard,
-    /// `{ "command": "<exe>", "args": [...] }` where hosts honor `"enabled": false` (e.g., OpenClaw).
-    /// Install clears `"enabled": false`; detection treats it as not configured.
-    StandardEnabled,
-    /// `{ "type": "stdio", "command": "<exe>", "args": [...], "enabled": true }`
-    TypedStdio,
-    /// `{ "type": "local", "command": ["<exe>", ...args] }`
-    LocalArgv,
-    /// `{ "type": "local", "command": "<exe>", "args": [...], "tools": ["*"] }`.
-    /// An existing user-customized `tools` array is preserved on re-install.
-    CopilotLocal,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HomeBase {
-    UserProfile,
-    AppData,
-    XdgConfig,
-    HermesHome,
-    CodexHome,
-    /// Directory holding Claude Code's `.claude.json`: `CLAUDE_CONFIG_DIR` if set, else the user profile.
-    ClaudeJsonDir,
-    /// Claude Code config directory (`rules/`, `settings.json`): `CLAUDE_CONFIG_DIR` if set, else `~/.claude`.
-    ClaudeConfigDir,
-    PiAgentHome,
-    OmpAgentHome,
-    OpenClawHome,
-    OpenClawWorkspace,
-    MinimaxHome,
-    KimiCodeHome,
-    CopilotHome,
-    CodeBuddyHome,
-    QoderHome,
-    /// Strata home directory: `STRATA_HOME` if set, else `%USERPROFILE%\.strata`.
-    /// Its embedded DSH harness home lives at `<strata_home>\data\agent\home`.
-    StrataHome,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DetectMode {
-    FileOrDir,
-    FileOnly,
-    /// Antigravity App (`~/.gemini/config`) vs IDE (`~/.gemini/antigravity`) precedence.
-    AntigravityDual,
-    /// DSH profiles (`web`, `tui`, `headless`).
-    DshProfiles,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConfigKindSpec {
-    JsonServers {
-        path: &'static [&'static str],
-        shape: JsonServerShape,
-        ensure_schema_version: Option<u64>,
-    },
-    TomlServers,
-    DshCordisYaml,
-    YamlMapServers {
-        section: &'static str,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AgentConfigSpec {
-    pub label: &'static str,
-    pub base: HomeBase,
-    pub rel_dir: &'static [&'static str],
-    /// Optional separate directory to check for directory existence when `FileOrDir` detection
-    /// targets a parent dir (e.g., `Some(&[".zcode"])` for `zcode` whose config is in `.zcode/cli/config.json`).
-    /// `None` checks `rel_dir`.
-    pub detect_rel_dir: Option<&'static [&'static str]>,
-    pub file_name: &'static str,
-    /// Optional preferred alternate filename checked FIRST via `.is_file()` before falling back to `file_name`
-    /// (e.g., `Some("opencode.jsonc")` checked before `"opencode.json"`).
-    pub preferred_alt_file_name: Option<&'static str>,
-    /// Optional legacy filename used ONLY when it exists and neither `preferred_alt_file_name` nor
-    /// `file_name` exists (e.g., CodeBuddy's deprecated `mcp.json` behind the recommended `.mcp.json`).
-    /// New configs are always created as `file_name`.
-    pub legacy_file_name: Option<&'static str>,
-    pub detect_mode: DetectMode,
-    pub kind: ConfigKindSpec,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClientMatcher {
     Exact(&'static str),
     Prefix(&'static str),
@@ -116,56 +30,6 @@ pub enum RuntimeEnvRule {
     KeyValueContains { key: &'static str, substr: &'static str },
 }
 
-/// Tool-name style used when rendering fastsh usage rules for a host.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RuleNaming {
-    /// Antigravity's `call_mcp_tool` invocation convention.
-    AntigravityCallMcp,
-    /// Host surfaces fastsh tools as `mcp__fastsh__run` (Claude Code, DSH, Pi).
-    DoubleUnderscore,
-    /// Oh-My-Pi's MCP bridge mints `mcp__<server>_<tool>` names (`mcp__fastsh_run`).
-    Omp,
-    /// Unprefixed names (`run`, `run_batch`, `session`).
-    Plain,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RuleFormat {
-    OwnedFile {
-        always_on_frontmatter: bool,
-        naming: RuleNaming,
-    },
-    MarkedBlock {
-        naming: RuleNaming,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AgentRuleSpec {
-    pub base: HomeBase,
-    pub rel_path: &'static [&'static str],
-    pub format: RuleFormat,
-    /// Optional extra guard (e.g., Antigravity IDE workflow requires `.gemini/antigravity` dir to exist).
-    pub requires_dir: Option<(HomeBase, &'static [&'static str])>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgentHookKind {
-    JsonAntigravity,
-    JsonClaudeCode,
-    JsonZcode,
-    DshGuard,
-    PiGuardTs,
-    OmpGuardTs,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AgentHookSpec {
-    pub kind: AgentHookKind,
-    pub base: HomeBase,
-    pub rel_path: &'static [&'static str],
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgentSpec {
     pub id: &'static str,
@@ -174,21 +38,7 @@ pub struct AgentSpec {
     pub default_preset: Option<&'static str>,
     pub client_matchers: &'static [ClientMatcher],
     pub runtime_env_rules: &'static [RuntimeEnvRule],
-    pub config: AgentConfigSpec,
-    pub rules: &'static [AgentRuleSpec],
-    pub hook: Option<AgentHookSpec>,
 }
-
-const MCP_SERVERS_PATH: &[&str] = &["mcpServers"];
-const MCP_NESTED_SERVERS_PATH: &[&str] = &["mcp", "servers"];
-
-/// Devin's user-level MCP file: `%APPDATA%\devin\mcp_config.json` on Windows,
-/// `~/.config/devin/mcp_config.json` elsewhere.
-const DEVIN_BASE: HomeBase = if cfg!(windows) {
-    HomeBase::AppData
-} else {
-    HomeBase::XdgConfig
-};
 
 /// Canonical registry of all 22 supported coding agents.
 /// Ordering matters: `claude-code` MUST precede `claude-desktop`, `devin` MUST precede `windsurf`,
@@ -213,46 +63,6 @@ pub const AGENTS: &[AgentSpec] = &[
                 substr: "antigravity",
             },
         ],
-        config: AgentConfigSpec {
-            label: "Antigravity",
-            base: HomeBase::UserProfile,
-            rel_dir: &[".gemini", "config"],
-            detect_rel_dir: None,
-            file_name: "mcp_config.json",
-            preferred_alt_file_name: None,
-            legacy_file_name: None,
-            detect_mode: DetectMode::AntigravityDual,
-            kind: ConfigKindSpec::JsonServers {
-                path: MCP_SERVERS_PATH,
-                shape: JsonServerShape::Standard,
-                ensure_schema_version: None,
-            },
-        },
-        rules: &[
-            AgentRuleSpec {
-                base: HomeBase::UserProfile,
-                rel_path: &[".gemini", "config", "rules", "fastsh.md"],
-                format: RuleFormat::OwnedFile {
-                    always_on_frontmatter: true,
-                    naming: RuleNaming::AntigravityCallMcp,
-                },
-                requires_dir: None,
-            },
-            AgentRuleSpec {
-                base: HomeBase::UserProfile,
-                rel_path: &[".gemini", "antigravity", "global_workflows", "fastsh.md"],
-                format: RuleFormat::OwnedFile {
-                    always_on_frontmatter: false,
-                    naming: RuleNaming::AntigravityCallMcp,
-                },
-                requires_dir: Some((HomeBase::UserProfile, &[".gemini", "antigravity"])),
-            },
-        ],
-        hook: Some(AgentHookSpec {
-            kind: AgentHookKind::JsonAntigravity,
-            base: HomeBase::UserProfile,
-            rel_path: &[".gemini", "config", "hooks.json"],
-        }),
     },
     // 2. Claude Code (ordered before claude-desktop)
     AgentSpec {
@@ -271,35 +81,6 @@ pub const AGENTS: &[AgentSpec] = &[
                 val: "1",
             },
         ],
-        config: AgentConfigSpec {
-            label: "Claude Code",
-            base: HomeBase::ClaudeJsonDir,
-            rel_dir: &[],
-            detect_rel_dir: None,
-            file_name: ".claude.json",
-            preferred_alt_file_name: None,
-            legacy_file_name: None,
-            detect_mode: DetectMode::FileOnly,
-            kind: ConfigKindSpec::JsonServers {
-                path: MCP_SERVERS_PATH,
-                shape: JsonServerShape::Standard,
-                ensure_schema_version: None,
-            },
-        },
-        rules: &[AgentRuleSpec {
-            base: HomeBase::ClaudeConfigDir,
-            rel_path: &["rules", "fastsh.md"],
-            format: RuleFormat::OwnedFile {
-                always_on_frontmatter: false,
-                naming: RuleNaming::DoubleUnderscore,
-            },
-            requires_dir: None,
-        }],
-        hook: Some(AgentHookSpec {
-            kind: AgentHookKind::JsonClaudeCode,
-            base: HomeBase::ClaudeConfigDir,
-            rel_path: &["settings.json"],
-        }),
     },
     // 3. Claude Desktop
     AgentSpec {
@@ -308,23 +89,6 @@ pub const AGENTS: &[AgentSpec] = &[
         default_preset: Some("claude"),
         client_matchers: &[ClientMatcher::Contains("claude")],
         runtime_env_rules: &[],
-        config: AgentConfigSpec {
-            label: "Claude Desktop",
-            base: HomeBase::AppData,
-            rel_dir: &["Claude"],
-            detect_rel_dir: None,
-            file_name: "claude_desktop_config.json",
-            preferred_alt_file_name: None,
-            legacy_file_name: None,
-            detect_mode: DetectMode::FileOrDir,
-            kind: ConfigKindSpec::JsonServers {
-                path: MCP_SERVERS_PATH,
-                shape: JsonServerShape::Standard,
-                ensure_schema_version: None,
-            },
-        },
-        rules: &[],
-        hook: None,
     },
     // 4. Cursor
     AgentSpec {
@@ -333,23 +97,6 @@ pub const AGENTS: &[AgentSpec] = &[
         default_preset: None,
         client_matchers: &[ClientMatcher::Contains("cursor")],
         runtime_env_rules: &[RuntimeEnvRule::RuntimePrefix("CURSOR_")],
-        config: AgentConfigSpec {
-            label: "Cursor",
-            base: HomeBase::UserProfile,
-            rel_dir: &[".cursor"],
-            detect_rel_dir: None,
-            file_name: "mcp.json",
-            preferred_alt_file_name: None,
-            legacy_file_name: None,
-            detect_mode: DetectMode::FileOrDir,
-            kind: ConfigKindSpec::JsonServers {
-                path: MCP_SERVERS_PATH,
-                shape: JsonServerShape::Standard,
-                ensure_schema_version: None,
-            },
-        },
-        rules: &[],
-        hook: None,
     },
     // 5. Devin (Devin Desktop and Devin - Next share the Devin CLI user-level MCP file).
     //    Ordered before Windsurf so Devin Desktop runtime markers win over Windsurf/Codeium.
@@ -359,23 +106,6 @@ pub const AGENTS: &[AgentSpec] = &[
         default_preset: None,
         client_matchers: &[ClientMatcher::Contains("devin")],
         runtime_env_rules: &[RuntimeEnvRule::RuntimePrefix("DEVIN_")],
-        config: AgentConfigSpec {
-            label: "Devin",
-            base: DEVIN_BASE,
-            rel_dir: &["devin"],
-            detect_rel_dir: None,
-            file_name: "mcp_config.json",
-            preferred_alt_file_name: None,
-            legacy_file_name: None,
-            detect_mode: DetectMode::FileOrDir,
-            kind: ConfigKindSpec::JsonServers {
-                path: MCP_SERVERS_PATH,
-                shape: JsonServerShape::Standard,
-                ensure_schema_version: None,
-            },
-        },
-        rules: &[],
-        hook: None,
     },
     // 6. Windsurf
     AgentSpec {
@@ -390,23 +120,6 @@ pub const AGENTS: &[AgentSpec] = &[
             RuntimeEnvRule::RuntimePrefix("WINDSURF_"),
             RuntimeEnvRule::RuntimePrefix("CODEIUM_"),
         ],
-        config: AgentConfigSpec {
-            label: "Windsurf",
-            base: HomeBase::UserProfile,
-            rel_dir: &[".codeium", "windsurf"],
-            detect_rel_dir: None,
-            file_name: "mcp_config.json",
-            preferred_alt_file_name: None,
-            legacy_file_name: None,
-            detect_mode: DetectMode::FileOrDir,
-            kind: ConfigKindSpec::JsonServers {
-                path: MCP_SERVERS_PATH,
-                shape: JsonServerShape::Standard,
-                ensure_schema_version: None,
-            },
-        },
-        rules: &[],
-        hook: None,
     },
     // 7. Codex CLI
     AgentSpec {
@@ -415,26 +128,6 @@ pub const AGENTS: &[AgentSpec] = &[
         default_preset: Some("chatgpt"),
         client_matchers: &[ClientMatcher::Contains("codex")],
         runtime_env_rules: &[RuntimeEnvRule::RuntimePrefix("CODEX_")],
-        config: AgentConfigSpec {
-            label: "Codex CLI",
-            base: HomeBase::CodexHome,
-            rel_dir: &[],
-            detect_rel_dir: None,
-            file_name: "config.toml",
-            preferred_alt_file_name: None,
-            legacy_file_name: None,
-            detect_mode: DetectMode::FileOrDir,
-            kind: ConfigKindSpec::TomlServers,
-        },
-        rules: &[AgentRuleSpec {
-            base: HomeBase::CodexHome,
-            rel_path: &["AGENTS.md"],
-            format: RuleFormat::MarkedBlock {
-                naming: RuleNaming::Plain,
-            },
-            requires_dir: None,
-        }],
-        hook: None,
     },
     // 8. ZCode
     AgentSpec {
@@ -443,34 +136,6 @@ pub const AGENTS: &[AgentSpec] = &[
         default_preset: None,
         client_matchers: &[ClientMatcher::Contains("zcode")],
         runtime_env_rules: &[RuntimeEnvRule::RuntimePrefix("ZCODE_")],
-        config: AgentConfigSpec {
-            label: "ZCode",
-            base: HomeBase::UserProfile,
-            rel_dir: &[".zcode", "cli"],
-            detect_rel_dir: Some(&[".zcode"]),
-            file_name: "config.json",
-            preferred_alt_file_name: None,
-            legacy_file_name: None,
-            detect_mode: DetectMode::FileOrDir,
-            kind: ConfigKindSpec::JsonServers {
-                path: MCP_NESTED_SERVERS_PATH,
-                shape: JsonServerShape::TypedStdio,
-                ensure_schema_version: None,
-            },
-        },
-        rules: &[AgentRuleSpec {
-            base: HomeBase::UserProfile,
-            rel_path: &[".zcode", "AGENTS.md"],
-            format: RuleFormat::MarkedBlock {
-                naming: RuleNaming::Plain,
-            },
-            requires_dir: None,
-        }],
-        hook: Some(AgentHookSpec {
-            kind: AgentHookKind::JsonZcode,
-            base: HomeBase::UserProfile,
-            rel_path: &[".zcode", "cli", "config.json"],
-        }),
     },
     // 9. DSH
     AgentSpec {
@@ -485,30 +150,6 @@ pub const AGENTS: &[AgentSpec] = &[
             ClientMatcher::Contains("deepseek-harness"),
         ],
         runtime_env_rules: &[RuntimeEnvRule::RuntimePrefix("DSH_")],
-        config: AgentConfigSpec {
-            label: "DSH",
-            base: HomeBase::UserProfile,
-            rel_dir: &[".dsh", "profiles"],
-            detect_rel_dir: None,
-            file_name: "cordis.patch.yml",
-            preferred_alt_file_name: None,
-            legacy_file_name: None,
-            detect_mode: DetectMode::DshProfiles,
-            kind: ConfigKindSpec::DshCordisYaml,
-        },
-        rules: &[AgentRuleSpec {
-            base: HomeBase::UserProfile,
-            rel_path: &[".dsh", "AGENTS.md"],
-            format: RuleFormat::MarkedBlock {
-                naming: RuleNaming::DoubleUnderscore,
-            },
-            requires_dir: None,
-        }],
-        hook: Some(AgentHookSpec {
-            kind: AgentHookKind::DshGuard,
-            base: HomeBase::UserProfile,
-            rel_path: &[".dsh", "profiles"],
-        }),
     },
     // 10. Grok
     AgentSpec {
@@ -517,26 +158,6 @@ pub const AGENTS: &[AgentSpec] = &[
         default_preset: None,
         client_matchers: &[ClientMatcher::Contains("grok")],
         runtime_env_rules: &[RuntimeEnvRule::RuntimePrefix("GROK_")],
-        config: AgentConfigSpec {
-            label: "Grok",
-            base: HomeBase::UserProfile,
-            rel_dir: &[".grok"],
-            detect_rel_dir: None,
-            file_name: "config.toml",
-            preferred_alt_file_name: None,
-            legacy_file_name: None,
-            detect_mode: DetectMode::FileOrDir,
-            kind: ConfigKindSpec::TomlServers,
-        },
-        rules: &[AgentRuleSpec {
-            base: HomeBase::UserProfile,
-            rel_path: &[".grok", "AGENTS.md"],
-            format: RuleFormat::MarkedBlock {
-                naming: RuleNaming::Plain,
-            },
-            requires_dir: None,
-        }],
-        hook: None,
     },
     // 11. Hermes
     AgentSpec {
@@ -545,28 +166,6 @@ pub const AGENTS: &[AgentSpec] = &[
         default_preset: None,
         client_matchers: &[ClientMatcher::Contains("hermes")],
         runtime_env_rules: &[RuntimeEnvRule::RuntimePrefix("HERMES_")],
-        config: AgentConfigSpec {
-            label: "Hermes",
-            base: HomeBase::HermesHome,
-            rel_dir: &[],
-            detect_rel_dir: None,
-            file_name: "config.yaml",
-            preferred_alt_file_name: None,
-            legacy_file_name: None,
-            detect_mode: DetectMode::FileOrDir,
-            kind: ConfigKindSpec::YamlMapServers {
-                section: "mcp_servers",
-            },
-        },
-        rules: &[AgentRuleSpec {
-            base: HomeBase::HermesHome,
-            rel_path: &["SOUL.md"],
-            format: RuleFormat::MarkedBlock {
-                naming: RuleNaming::Plain,
-            },
-            requires_dir: None,
-        }],
-        hook: None,
     },
     // 12. OpenCode
     AgentSpec {
@@ -575,30 +174,6 @@ pub const AGENTS: &[AgentSpec] = &[
         default_preset: None,
         client_matchers: &[ClientMatcher::Contains("opencode")],
         runtime_env_rules: &[RuntimeEnvRule::RuntimePrefix("OPENCODE_")],
-        config: AgentConfigSpec {
-            label: "OpenCode",
-            base: HomeBase::XdgConfig,
-            rel_dir: &["opencode"],
-            detect_rel_dir: None,
-            file_name: "opencode.json",
-            preferred_alt_file_name: Some("opencode.jsonc"),
-            legacy_file_name: None,
-            detect_mode: DetectMode::FileOrDir,
-            kind: ConfigKindSpec::JsonServers {
-                path: MCP_NESTED_SERVERS_PATH,
-                shape: JsonServerShape::LocalArgv,
-                ensure_schema_version: None,
-            },
-        },
-        rules: &[AgentRuleSpec {
-            base: HomeBase::XdgConfig,
-            rel_path: &["opencode", "AGENTS.md"],
-            format: RuleFormat::MarkedBlock {
-                naming: RuleNaming::Plain,
-            },
-            requires_dir: None,
-        }],
-        hook: None,
     },
     // 13. Muse
     AgentSpec {
@@ -612,23 +187,6 @@ pub const AGENTS: &[AgentSpec] = &[
             ClientMatcher::Contains("muse code"),
         ],
         runtime_env_rules: &[RuntimeEnvRule::RuntimePrefix("MUSE_")],
-        config: AgentConfigSpec {
-            label: "Muse",
-            base: HomeBase::XdgConfig,
-            rel_dir: &["muse"],
-            detect_rel_dir: None,
-            file_name: "settings.json",
-            preferred_alt_file_name: None,
-            legacy_file_name: None,
-            detect_mode: DetectMode::FileOrDir,
-            kind: ConfigKindSpec::JsonServers {
-                path: MCP_SERVERS_PATH,
-                shape: JsonServerShape::TypedStdio,
-                ensure_schema_version: Some(1),
-            },
-        },
-        rules: &[],
-        hook: None,
     },
     // 14. Oh-My-Pi (ordered before pi)
     AgentSpec {
@@ -643,35 +201,6 @@ pub const AGENTS: &[AgentSpec] = &[
             ClientMatcher::Contains("oh my pi"),
         ],
         runtime_env_rules: &[RuntimeEnvRule::RuntimePrefix("OMP_")],
-        config: AgentConfigSpec {
-            label: "Oh-My-Pi",
-            base: HomeBase::OmpAgentHome,
-            rel_dir: &[],
-            detect_rel_dir: None,
-            file_name: "mcp.json",
-            preferred_alt_file_name: None,
-            legacy_file_name: None,
-            detect_mode: DetectMode::FileOrDir,
-            kind: ConfigKindSpec::JsonServers {
-                path: MCP_SERVERS_PATH,
-                // OMP's native mcp.json schema requires `type: "stdio"` per server entry.
-                shape: JsonServerShape::TypedStdio,
-                ensure_schema_version: None,
-            },
-        },
-        rules: &[AgentRuleSpec {
-            base: HomeBase::OmpAgentHome,
-            rel_path: &["AGENTS.md"],
-            format: RuleFormat::MarkedBlock {
-                naming: RuleNaming::Omp,
-            },
-            requires_dir: None,
-        }],
-        hook: Some(AgentHookSpec {
-            kind: AgentHookKind::OmpGuardTs,
-            base: HomeBase::OmpAgentHome,
-            rel_path: &["extensions", "fastsh-guard.ts"],
-        }),
     },
     // 15. Pi
     AgentSpec {
@@ -689,34 +218,6 @@ pub const AGENTS: &[AgentSpec] = &[
             RuntimeEnvRule::RuntimePrefix("PI_SESSION_"),
             RuntimeEnvRule::NonEmptyKey("PI_SESSION_ID"),
         ],
-        config: AgentConfigSpec {
-            label: "Pi",
-            base: HomeBase::PiAgentHome,
-            rel_dir: &[],
-            detect_rel_dir: None,
-            file_name: "mcp.json",
-            preferred_alt_file_name: None,
-            legacy_file_name: None,
-            detect_mode: DetectMode::FileOrDir,
-            kind: ConfigKindSpec::JsonServers {
-                path: MCP_SERVERS_PATH,
-                shape: JsonServerShape::Standard,
-                ensure_schema_version: None,
-            },
-        },
-        rules: &[AgentRuleSpec {
-            base: HomeBase::PiAgentHome,
-            rel_path: &["AGENTS.md"],
-            format: RuleFormat::MarkedBlock {
-                naming: RuleNaming::DoubleUnderscore,
-            },
-            requires_dir: None,
-        }],
-        hook: Some(AgentHookSpec {
-            kind: AgentHookKind::PiGuardTs,
-            base: HomeBase::PiAgentHome,
-            rel_path: &["extensions", "fastsh-guard.ts"],
-        }),
     },
     // 16. OpenClaw
     AgentSpec {
@@ -725,30 +226,6 @@ pub const AGENTS: &[AgentSpec] = &[
         default_preset: None,
         client_matchers: &[ClientMatcher::Contains("openclaw")],
         runtime_env_rules: &[RuntimeEnvRule::RuntimePrefix("OPENCLAW_")],
-        config: AgentConfigSpec {
-            label: "OpenClaw",
-            base: HomeBase::OpenClawHome,
-            rel_dir: &[],
-            detect_rel_dir: None,
-            file_name: "openclaw.json",
-            preferred_alt_file_name: None,
-            legacy_file_name: None,
-            detect_mode: DetectMode::FileOrDir,
-            kind: ConfigKindSpec::JsonServers {
-                path: MCP_NESTED_SERVERS_PATH,
-                shape: JsonServerShape::StandardEnabled,
-                ensure_schema_version: None,
-            },
-        },
-        rules: &[AgentRuleSpec {
-            base: HomeBase::OpenClawWorkspace,
-            rel_path: &["AGENTS.md"],
-            format: RuleFormat::MarkedBlock {
-                naming: RuleNaming::Plain,
-            },
-            requires_dir: Some((HomeBase::OpenClawWorkspace, &[])),
-        }],
-        hook: None,
     },
     // 17. MiniMax Code
     AgentSpec {
@@ -767,30 +244,6 @@ pub const AGENTS: &[AgentSpec] = &[
             RuntimeEnvRule::RuntimePrefix("MINIMAX_"),
             RuntimeEnvRule::RuntimePrefix("MCODE_"),
         ],
-        config: AgentConfigSpec {
-            label: "MiniMax Code",
-            base: HomeBase::MinimaxHome,
-            rel_dir: &[],
-            detect_rel_dir: None,
-            file_name: "mcp.json",
-            preferred_alt_file_name: None,
-            legacy_file_name: None,
-            detect_mode: DetectMode::FileOrDir,
-            kind: ConfigKindSpec::JsonServers {
-                path: MCP_SERVERS_PATH,
-                shape: JsonServerShape::Standard,
-                ensure_schema_version: None,
-            },
-        },
-        rules: &[AgentRuleSpec {
-            base: HomeBase::MinimaxHome,
-            rel_path: &["AGENTS.md"],
-            format: RuleFormat::MarkedBlock {
-                naming: RuleNaming::Plain,
-            },
-            requires_dir: None,
-        }],
-        hook: None,
     },
     // 18. Kimi Code
     AgentSpec {
@@ -810,30 +263,6 @@ pub const AGENTS: &[AgentSpec] = &[
             RuntimeEnvRule::RuntimePrefix("KIMI_CODE_"),
             RuntimeEnvRule::RuntimePrefix("KIMI_"),
         ],
-        config: AgentConfigSpec {
-            label: "Kimi Code",
-            base: HomeBase::KimiCodeHome,
-            rel_dir: &[],
-            detect_rel_dir: None,
-            file_name: "mcp.json",
-            preferred_alt_file_name: None,
-            legacy_file_name: None,
-            detect_mode: DetectMode::FileOrDir,
-            kind: ConfigKindSpec::JsonServers {
-                path: MCP_SERVERS_PATH,
-                shape: JsonServerShape::Standard,
-                ensure_schema_version: None,
-            },
-        },
-        rules: &[AgentRuleSpec {
-            base: HomeBase::KimiCodeHome,
-            rel_path: &["AGENTS.md"],
-            format: RuleFormat::MarkedBlock {
-                naming: RuleNaming::Plain,
-            },
-            requires_dir: None,
-        }],
-        hook: None,
     },
     // 19. Copilot CLI
     AgentSpec {
@@ -847,30 +276,6 @@ pub const AGENTS: &[AgentSpec] = &[
             ClientMatcher::Exact("copilot"),
         ],
         runtime_env_rules: &[RuntimeEnvRule::RuntimePrefix("COPILOT_")],
-        config: AgentConfigSpec {
-            label: "Copilot CLI",
-            base: HomeBase::CopilotHome,
-            rel_dir: &[],
-            detect_rel_dir: None,
-            file_name: "mcp-config.json",
-            preferred_alt_file_name: None,
-            legacy_file_name: None,
-            detect_mode: DetectMode::FileOrDir,
-            kind: ConfigKindSpec::JsonServers {
-                path: MCP_SERVERS_PATH,
-                shape: JsonServerShape::CopilotLocal,
-                ensure_schema_version: None,
-            },
-        },
-        rules: &[AgentRuleSpec {
-            base: HomeBase::CopilotHome,
-            rel_path: &["copilot-instructions.md"],
-            format: RuleFormat::MarkedBlock {
-                naming: RuleNaming::Plain,
-            },
-            requires_dir: None,
-        }],
-        hook: None,
     },
     // 20. CodeBuddy (also distributed as WorkBuddy Code; same `codebuddy` CLI and `~/.codebuddy`)
     AgentSpec {
@@ -885,30 +290,6 @@ pub const AGENTS: &[AgentSpec] = &[
             RuntimeEnvRule::RuntimePrefix("CODEBUDDY_"),
             RuntimeEnvRule::RuntimePrefix("WORKBUDDY_"),
         ],
-        config: AgentConfigSpec {
-            label: "CodeBuddy",
-            base: HomeBase::CodeBuddyHome,
-            rel_dir: &[],
-            detect_rel_dir: None,
-            file_name: ".mcp.json",
-            preferred_alt_file_name: None,
-            legacy_file_name: Some("mcp.json"),
-            detect_mode: DetectMode::FileOrDir,
-            kind: ConfigKindSpec::JsonServers {
-                path: MCP_SERVERS_PATH,
-                shape: JsonServerShape::Standard,
-                ensure_schema_version: None,
-            },
-        },
-        rules: &[AgentRuleSpec {
-            base: HomeBase::CodeBuddyHome,
-            rel_path: &["CODEBUDDY.md"],
-            format: RuleFormat::MarkedBlock {
-                naming: RuleNaming::Plain,
-            },
-            requires_dir: None,
-        }],
-        hook: None,
     },
     // 21. Qoder CLI
     AgentSpec {
@@ -923,30 +304,6 @@ pub const AGENTS: &[AgentSpec] = &[
             ClientMatcher::Contains("qoder"),
         ],
         runtime_env_rules: &[RuntimeEnvRule::RuntimePrefix("QODER_")],
-        config: AgentConfigSpec {
-            label: "Qoder CLI",
-            base: HomeBase::QoderHome,
-            rel_dir: &[],
-            detect_rel_dir: None,
-            file_name: "settings.json",
-            preferred_alt_file_name: None,
-            legacy_file_name: None,
-            detect_mode: DetectMode::FileOrDir,
-            kind: ConfigKindSpec::JsonServers {
-                path: MCP_SERVERS_PATH,
-                shape: JsonServerShape::Standard,
-                ensure_schema_version: None,
-            },
-        },
-        rules: &[AgentRuleSpec {
-            base: HomeBase::QoderHome,
-            rel_path: &["AGENTS.md"],
-            format: RuleFormat::MarkedBlock {
-                naming: RuleNaming::Plain,
-            },
-            requires_dir: None,
-        }],
-        hook: None,
     },
     // 22. Strata (embeds DeepSeek Harness under `<STRATA_HOME|%USERPROFILE%\.strata>\data\agent\home`,
     //     always launching the `web` profile with `@deepseek-ai/dsh-agent-instructions` enabled).
@@ -960,30 +317,6 @@ pub const AGENTS: &[AgentSpec] = &[
             RuntimeEnvRule::NonEmptyKey("STRATA_MEMORY_API"),
             RuntimeEnvRule::NonEmptyKey("STRATA_VISUAL_BROWSER_API"),
         ],
-        config: AgentConfigSpec {
-            label: "Strata",
-            base: HomeBase::StrataHome,
-            rel_dir: &["data", "agent", "home", "profiles", "web"],
-            detect_rel_dir: Some(&["data", "agent"]),
-            file_name: "cordis.patch.yml",
-            preferred_alt_file_name: None,
-            legacy_file_name: None,
-            detect_mode: DetectMode::FileOrDir,
-            kind: ConfigKindSpec::DshCordisYaml,
-        },
-        rules: &[AgentRuleSpec {
-            base: HomeBase::StrataHome,
-            rel_path: &["data", "agent", "home", "AGENTS.md"],
-            format: RuleFormat::MarkedBlock {
-                naming: RuleNaming::DoubleUnderscore,
-            },
-            requires_dir: None,
-        }],
-        hook: Some(AgentHookSpec {
-            kind: AgentHookKind::DshGuard,
-            base: HomeBase::StrataHome,
-            rel_path: &["data", "agent", "home", "profiles", "web"],
-        }),
     },
 ];
 
@@ -1397,14 +730,5 @@ mod tests {
         assert_eq!(default_preset("claude-desktop"), Some("claude"));
         assert_eq!(default_preset("codex"), Some("chatgpt"));
         assert_eq!(default_preset("cursor"), None);
-
-        assert_eq!(
-            find_agent("zcode").unwrap().config.detect_rel_dir,
-            Some(&[".zcode"][..])
-        );
-        assert_eq!(
-            find_agent("opencode").unwrap().config.preferred_alt_file_name,
-            Some("opencode.jsonc")
-        );
     }
 }

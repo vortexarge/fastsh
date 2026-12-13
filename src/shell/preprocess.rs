@@ -5,29 +5,18 @@ use deno_task_shell::parser::{
     self, CommandInner, IoFile, PipelineInner, Sequence, SequentialList, WordPart,
 };
 
-use crate::args::{FlagSpec, ParseOptions, PosixArgParser};
-
 use super::exec::{is_builtin_name, is_control_flow_builtin};
 use super::fence::{
     canonicalize_clean, check_path_within_root_access, normalize_lexical_components,
     normalize_windows_path, resolve_arg_path, PathAccess,
 };
-use super::fs_ops::{parse_slice_line_count, SliceCount};
 
-pub(super) type FetchPipeSpec = (Vec<String>, bool, Option<usize>);
 pub(super) const DYN_EXEC_INTERNAL: &str = "__fastsh_dyn_exec";
 pub(super) const ARITH_EXEC_INTERNAL: &str = "__fastsh_arith";
 pub(super) const PARAM_EXEC_INTERNAL: &str = "__fastsh_param";
 pub(super) const WORD_EXEC_INTERNAL: &str = "__fastsh_word_exec";
 pub(super) const WORD_SETVAR_INTERNAL: &str = "__fastsh_setvar";
 pub(super) const MULTI_REDIR_INTERNAL: &str = "__fastsh_multiredir";
-
-const HEAD_PIPE_FLAGS: &[FlagSpec] = &[
-    FlagSpec::flag("quiet", Some('q'), Some("quiet")).with_aliases(&["silent"]),
-    FlagSpec::flag("verbose", Some('v'), Some("verbose")),
-    FlagSpec::str("lines", Some('n'), Some("lines")),
-    FlagSpec::str("bytes", Some('c'), Some("bytes")),
-];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SedNextArg {
@@ -3614,45 +3603,6 @@ pub(super) fn param_glob_strip(
     val.to_string()
 }
 
-pub(super) fn parse_head_limit_from_pipeline(inner: &PipelineInner) -> Option<usize> {
-    if let PipelineInner::Command(c) = inner {
-        if let CommandInner::Simple(s) = &c.inner {
-            let first = s
-                .args
-                .first()
-                .and_then(literal_word_text)
-                .map(|v| v.to_ascii_lowercase());
-            if first.as_deref() == Some("head") {
-                let rest: Vec<String> = s.args.iter().skip(1).filter_map(literal_word_text).collect();
-                let parsed = PosixArgParser::parse(
-                    "head",
-                    HEAD_PIPE_FLAGS,
-                    &rest,
-                    ParseOptions {
-                        allow_dash_number: true,
-                        ..Default::default()
-                    },
-                )
-                .ok()?;
-                if parsed.last_of(&["lines", "bytes"]) == Some("bytes") {
-                    return None;
-                }
-                if let Some(v) = parsed.last_str("lines") {
-                    return match parse_slice_line_count(true, v) {
-                        Ok(SliceCount::Lines(n)) => Some(n),
-                        _ => None,
-                    };
-                }
-                if let Some(num) = parsed.dash_number() {
-                    return num.parse::<usize>().ok();
-                }
-                return Some(10);
-            }
-        }
-    }
-    None
-}
-
 #[derive(Default)]
 pub(super) struct AstWalkInfo {
     pub has_builtin: bool,
@@ -3660,9 +3610,6 @@ pub(super) struct AstWalkInfo {
     pub has_dynamic_command: bool,
     pub externals: Vec<String>,
     pub builtin_aliases: HashSet<String>,
-    pub fetch_pipes: Vec<FetchPipeSpec>,
-    pub has_unpiped_fetch: bool,
-    pub is_single_fetch: bool,
     pub sim_cwd: Option<PathBuf>,
     pub subst_depth: usize,
     pub extra_env_upper: HashSet<String>,
@@ -3958,24 +3905,6 @@ pub(super) fn collect_ast_commands(
     if info.sim_cwd.is_none() {
         info.sim_cwd = Some(cwd.to_path_buf());
     }
-    if list.items.len() == 1 {
-        if let Sequence::Pipeline(p) = &list.items[0].sequence {
-            if let PipelineInner::Command(c) = &p.inner {
-                if c.redirect.is_none() {
-                    if let CommandInner::Simple(s) = &c.inner {
-                        let first_lower = s
-                            .args
-                            .first()
-                            .and_then(literal_word_text)
-                            .map(|v| v.to_ascii_lowercase());
-                        if first_lower.as_deref() == Some("fetch") {
-                            info.is_single_fetch = true;
-                        }
-                    }
-                }
-            }
-        }
-    }
     collect_ast_commands_inner(list, cwd, root, table, info, false)
 }
 
@@ -4066,39 +3995,12 @@ fn collect_pipeline_inner(
         PipelineInner::Command(c) => {
             check_redirect_within_root(&c.redirect, info.sim_cwd.as_deref(), root)?;
             record_output_redirect(&c.redirect, info);
-            if let CommandInner::Simple(s) = &c.inner {
-                let first_lower = s
-                    .args
-                    .first()
-                    .and_then(literal_word_text)
-                    .map(|v| v.to_ascii_lowercase());
-                if first_lower.as_deref() == Some("fetch") {
-                    info.has_unpiped_fetch = true;
-                }
-            }
             collect_command(&c.inner, cwd, root, table, info)?;
         }
         PipelineInner::PipeSequence(ps) => {
             let saved_cwd = info.sim_cwd.clone();
             check_redirect_within_root(&ps.current.redirect, saved_cwd.as_deref(), root)?;
             record_output_redirect(&ps.current.redirect, info);
-            if let CommandInner::Simple(s) = &ps.current.inner {
-                let first_lower = s
-                    .args
-                    .first()
-                    .and_then(literal_word_text)
-                    .map(|v| v.to_ascii_lowercase());
-                if first_lower.as_deref() == Some("fetch") {
-                    let arg_key: Vec<String> = s
-                        .args
-                        .iter()
-                        .skip(1)
-                        .filter_map(literal_word_text)
-                        .collect();
-                    let head_limit = parse_head_limit_from_pipeline(&ps.next);
-                    info.fetch_pipes.push((arg_key, true, head_limit));
-                }
-            }
             collect_command(&ps.current.inner, cwd, root, table, info)?;
             info.sim_cwd = saved_cwd.clone();
             collect_pipeline_inner(&ps.next, cwd, root, table, info)?;
